@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
-import type { MoleculeData, ADMETProps } from '../types'
+import type { MoleculeData, ADMETProps, CategoryAverage } from '../types'
 
 const ATOM_COLORS: Record<string, string> = {
   C: '#6b7280', N: '#3b82f6', O: '#ef4444', S: '#eab308',
@@ -97,6 +97,39 @@ export function computeADMET(mol: { mw: number; logP: number; formula: string })
   }
 }
 
+function computeCategoryAverages(moleculesList: MoleculeData[]): CategoryAverage[] {
+  const groupMap = new Map<string, MoleculeData[]>()
+  moleculesList.forEach(m => {
+    if (!groupMap.has(m.category)) groupMap.set(m.category, [])
+    groupMap.get(m.category)!.push(m)
+  })
+  const result: CategoryAverage[] = []
+  groupMap.forEach((groupMols, category) => {
+    const count = groupMols.length
+    const avgMw = groupMols.reduce((s, m) => s + m.mw, 0) / count
+    const avgLogP = groupMols.reduce((s, m) => s + m.logP, 0) / count
+    const avgLogS = 0.5 - 0.01 * (avgMw - 20) - avgLogP
+    const avgProteinBinding = Math.min(99, Math.max(10, Math.round(avgLogP * 15 + 30)))
+    const avgBioavailability = Math.max(0, Math.min(100, Math.round(100 - avgLogP * 8 - avgMw * 0.05)))
+    const highToxicityRate = groupMols.filter(m => m.logP > 1).length / count
+    const stableRate = groupMols.filter(m => m.mw < 300).length / count
+    const ruleOfFivePassRate = groupMols.filter(m => computeADMET({ mw: m.mw, logP: m.logP, formula: m.formula }).violations <= 1).length / count
+    result.push({
+      category,
+      count,
+      avgMw: Math.round(avgMw * 100) / 100,
+      avgLogP: Math.round(avgLogP * 100) / 100,
+      avgLogS: Math.round(avgLogS * 100) / 100,
+      avgProteinBinding,
+      avgBioavailability,
+      highToxicityRate: Math.round(highToxicityRate * 100) / 100,
+      stableRate: Math.round(stableRate * 100) / 100,
+      ruleOfFivePassRate: Math.round(ruleOfFivePassRate * 100) / 100
+    })
+  })
+  return result
+}
+
 export const useMoleculeStore = defineStore('molecule', () => {
   const molecules = ref<MoleculeData[]>([])
   const currentMolecule = ref<MoleculeData | null>(null)
@@ -147,9 +180,15 @@ export const useMoleculeStore = defineStore('molecule', () => {
       .slice(0, 5)
   })
 
+  const categoryAverage = computed(() => {
+    if (!currentMolecule.value) return null
+    const all = computeCategoryAverages(molecules.value)
+    return all.find(c => c.category === currentMolecule.value!.category) || null
+  })
+
   return {
     molecules, currentMolecule, admet, searchQuery, searchResults, isLoading,
-    filteredMolecules, similarMolecules,
+    filteredMolecules, similarMolecules, categoryAverage,
     loadMolecules, selectMolecule, searchMolecules
   }
 })
